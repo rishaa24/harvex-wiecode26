@@ -1,0 +1,100 @@
+{
+  "_meta": {
+    "description": "Configurable HARVEX grading and shelf-life triage thresholds modelled on AGMARK/DMI standards and FPO pooling norms. Edit these values to adapt to local mandi or FPO requirements.",
+    "version": "1.0.0"
+  },
+  "crops": {
+    "copra": {
+      "mode": "moisture",
+      "metric_label": "Moisture (%)",
+      "base_shelf_hours": 2160,
+      "grades": [
+        {
+          "grade": "GRADE_A",
+          "max_moisture_pct": 6.0,
+          "max_defect_pct": 2.0,
+          "max_fm_pct": 0.5,
+          "shelf_multiplier": 1.0,
+          "triage_route": "POOLED_DISPATCH"
+        },
+        {
+          "grade": "GRADE_B",
+          "max_moisture_pct": 8.0,
+          "max_defect_pct": 5.0,
+          "max_fm_pct": 1.5,
+          "shelf_multiplier": 0.5,
+          "triage_route": "COLD_OR_LOCAL_TRIAGE"
+        }
+      ],
+      "default_tier": {
+        "grade": "GRADE_C",
+        "shelf_multiplier": 0.2,
+        "triage_route": "LOCAL_MANDI"
+      }
+    },
+    "ragi": {
+      "mode": "moisture",
+      "metric_label": "Moisture (%)",
+      "base_shelf_hours": 4320,
+      "grades": [
+        {
+          "grade": "GRADE_A",
+          "max_moisture_pct": 10.0,
+          "max_defect_pct": 2.0,
+          "max_fm_pct": 1.0,
+          "shelf_multiplier": 1.0,
+          "triage_route": "POOLED_DISPATCH"
+        },
+        {
+          "grade": "GRADE_B",
+          "max_moisture_pct": 12.0,
+          "max_defect_pct": 4.0,
+          "max_fm_pct": 2.0,
+          "shelf_multiplier": 0.6,
+          "triage_route": "POOLED_DISPATCH"
+        }
+      ],
+      "default_tier": {
+        "grade": "GRADE_C",
+        "shelf_multiplier": 0.25,
+        "triage_route": "LOCAL_MANDI"
+      }
+    },
+    "tomato": {
+      "mode": "firmness_perishable",
+      "metric_label": "Firmness (1-10)",
+      "base_shelf_hours": 96,
+      "heatwave_triage": {
+        "temp_c_threshold": 32.0,
+        "humidity_pct_threshold": 75.0,
+        "temp_penalty_per_deg_c": 0.06,
+        "min_heat_multiplier": 0.35,
+        "humidity_penalty_factor": 0.85,
+        "force_cold_or_local_temp_c": 35.0
+      },
+      "grades": [
+        {
+          "grade": "GRADE_A",
+          "min_firmness": 7.5,
+          "max_defect_pct": 3.0,
+          "max_fm_pct": 0.5,
+          "shelf_multiplier": 1.0,
+          "triage_route": "POOLED_DISPATCH"
+        },
+        {
+          "grade": "GRADE_B",
+          "min_firmness": 5.0,
+          "max_defect_pct": 8.0,
+          "max_fm_pct": 1.5,
+          "shelf_multiplier": 0.55,
+          "triage_route": "COLD_OR_LOCAL_TRIAGE"
+        }
+      ],
+      "default_tier": {
+        "grade": "GRADE_C",
+        "shelf_multiplier": 0.25,
+        "triage_route": "LOCAL_MANDI"
+      }
+    }
+  }
+}
