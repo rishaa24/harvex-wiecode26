@@ -55,6 +55,16 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
   const scannerRef = useRef(null)
   const lastFetchedCodeRef = useRef('')
 
+  const findInAvailableLots = useCallback(
+    (targetCode) =>
+      availableLots.find(
+        (item) =>
+          String(item.lot_code || '').trim().toUpperCase() ===
+          String(targetCode || '').trim().toUpperCase()
+      ) || null,
+    [availableLots]
+  )
+
   const fetchLotDetails = useCallback(
     async (rawCode) => {
       const code = String(rawCode || '').trim()
@@ -79,18 +89,23 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
           return
         }
 
-        const errData = await response.json().catch(() => ({}))
-        if (response.status === 404) {
-          setLotDetails(null)
-          setLotLookupError(errData.detail || `Lot '${code}' not found.`)
+        const fallbackMatch = findInAvailableLots(code)
+        if (fallbackMatch) {
+          setLotDetails(fallbackMatch)
+          setLotLookupError(null)
           return
         }
 
-        throw new Error(errData.detail || `Failed to fetch lot (${response.status})`)
-      } catch (err) {
-        const fallbackMatch = availableLots.find(
-          (item) => item.lot_code.toUpperCase() === code.toUpperCase()
+        const errData = await response.json().catch(() => ({}))
+        setLotDetails(null)
+        setLotLookupError(
+          errData.detail ||
+            (response.status === 404
+              ? `Lot '${code}' not found.`
+              : `Failed to fetch lot (${response.status})`)
         )
+      } catch (err) {
+        const fallbackMatch = findInAvailableLots(code)
         if (fallbackMatch) {
           setLotDetails(fallbackMatch)
           setLotLookupError(null)
@@ -104,7 +119,7 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
         setLotLoading(false)
       }
     },
-    [availableLots]
+    [findInAvailableLots]
   )
 
   useEffect(() => {
@@ -222,10 +237,15 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
     setScannerOpen((prev) => !prev)
   }
 
-  const expectedIntakeWeight =
-    lotDetails?.weight_kg !== undefined && lotDetails?.weight_kg !== null
-      ? Number(lotDetails.weight_kg)
+  const rawExpectedWeight = lotDetails
+    ? (lotDetails.weight_kg ?? lotDetails.weight ?? lotDetails.intake_weight_kg ?? 0)
+    : null
+  const parsedExpectedWeight =
+    rawExpectedWeight !== null && !Number.isNaN(Number(rawExpectedWeight))
+      ? Number(rawExpectedWeight)
       : null
+  const expectedIntakeWeight =
+    lotDetails !== null ? (parsedExpectedWeight ?? 0) : null
 
   const parsedArrivalWeight =
     arrivalWeight !== '' && !Number.isNaN(Number(arrivalWeight))
@@ -288,18 +308,22 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
         throw new Error(data.detail || `Handover failed (HTTP ${response.status})`)
       }
 
-      const intakeWeight = Number(data.intake_weight_kg ?? data.weight_kg ?? 0)
-      const varianceValue = Number(data.variance_pct ?? 0)
-      const toleranceUsed = Number(data.tolerance_pct ?? parsedTolerance)
+      const rawIntakeWeight = data.intake_weight_kg ?? data.weight_kg ?? data.weight ?? 0
+      const intakeWeight = Number.isFinite(Number(rawIntakeWeight))
+        ? Number(rawIntakeWeight)
+        : 0
+      const varianceValue = Number.isFinite(Number(data.variance_pct))
+        ? Number(data.variance_pct)
+        : 0
+      const toleranceUsed = Number.isFinite(Number(data.tolerance_pct))
+        ? Number(data.tolerance_pct)
+        : parsedTolerance
       const discrepancyFlagged = Boolean(data.discrepancy_flagged)
 
-      const fallbackNote = discrepancyFlagged
-        ? `Variance of ${varianceValue > 0 ? '+' : ''}${varianceValue.toFixed(
-            2
-          )}% exceeds the ±${toleranceUsed.toFixed(1)}% transit tolerance threshold.`
-        : `Variance of ${varianceValue > 0 ? '+' : ''}${varianceValue.toFixed(
-            2
-          )}% is within the ±${toleranceUsed.toFixed(1)}% transit tolerance threshold.`
+      const signedVariance = `${varianceValue > 0 ? '+' : ''}${varianceValue.toFixed(2)}%`
+      const dynamicNote = discrepancyFlagged
+        ? `Weight variance of ${signedVariance} exceeds the ${toleranceUsed}% tolerance threshold.`
+        : `Weight variance of ${signedVariance} is within the ${toleranceUsed}% tolerance threshold.`
 
       const normalizedResult = {
         ...data,
@@ -308,7 +332,7 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
         variance_pct: varianceValue,
         tolerance_pct: toleranceUsed,
         discrepancy_flagged: discrepancyFlagged,
-        discrepancy_note: data.discrepancy_note || fallbackNote,
+        discrepancy_note: dynamicNote,
         chain_head_hash: data.chain_head_hash || null,
       }
 
@@ -377,11 +401,17 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
               onChange={handleSelectLot}
             >
               <option value="">-- Select an available lot --</option>
-              {availableLots.map((item) => (
-                <option key={item.lot_code} value={item.lot_code}>
-                  {item.lot_code} — {item.crop} ({item.weight_kg} kg)
-                </option>
-              ))}
+              {availableLots.map((item) => {
+                const itemWeight = Number(
+                  item.weight_kg ?? item.weight ?? item.intake_weight_kg ?? 0
+                )
+                return (
+                  <option key={item.lot_code} value={item.lot_code}>
+                    {item.lot_code} — {item.crop ?? 'Unknown'} (
+                    {Number.isFinite(itemWeight) ? itemWeight : 0} kg)
+                  </option>
+                )
+              })}
             </select>
           </div>
 
@@ -449,20 +479,20 @@ export default function ReceiverView({ availableLots = [], onHandoverComplete })
               <div className="qr-field">
                 <span className="qr-field-label">Expected Intake Weight</span>
                 <span className="qr-field-value">
-                  {Number(lotDetails.weight_kg).toFixed(2)} kg
+                  {(expectedIntakeWeight ?? 0).toFixed(2)} kg
                 </span>
               </div>
               <div className="qr-field">
                 <span className="qr-field-label">Crop</span>
-                <span className="qr-field-value">{lotDetails.crop}</span>
+                <span className="qr-field-value">{lotDetails.crop ?? '—'}</span>
               </div>
               <div className="qr-field">
                 <span className="qr-field-label">Grade</span>
-                <span className="qr-field-value">{lotDetails.grade}</span>
+                <span className="qr-field-value">{lotDetails.grade ?? '—'}</span>
               </div>
               <div className="qr-field">
                 <span className="qr-field-label">Triage Route</span>
-                <span className="qr-field-value">{lotDetails.triage_route}</span>
+                <span className="qr-field-value">{lotDetails.triage_route ?? '—'}</span>
               </div>
             </div>
           </div>
