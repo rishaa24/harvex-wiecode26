@@ -488,11 +488,36 @@ def seed_demo() -> dict[str, Any]:
 
             lots.append(lot_dict)
         conn.commit()
+        total_lots = conn.execute("SELECT COUNT(*) FROM lots").fetchone()[0]
 
     return {
         "seeded": seeded,
         "existing": existing,
+        "seeded_count": len(seeded),
+        "seeded_lot_codes": seeded,
+        "total_lots": total_lots,
         "lots": lots,
+    }
+
+
+@app.get("/api/db/tables")
+def get_db_tables() -> dict[str, list[dict[str, Any]]]:
+    """Return live rows from SQLite tables (lots and lot_events) for audit inspection."""
+    with get_conn() as conn:
+        lot_rows = conn.execute("SELECT * FROM lots ORDER BY id DESC").fetchall()
+        event_rows = conn.execute(
+            "SELECT id, lot_code, seq, event_type, prev_hash, event_hash, payload_json, created_at FROM lot_events ORDER BY id ASC"
+        ).fetchall()
+
+    lots: list[dict[str, Any]] = []
+    for row in lot_rows:
+        item = row_to_lot_dict(row)
+        item["dispatch_weight_kg"] = float(item["weight_kg"])
+        lots.append(item)
+
+    return {
+        "lots": lots,
+        "lot_events": [dict(row) for row in event_rows],
     }
 
 

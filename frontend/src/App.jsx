@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import SyncStatusBar from './components/SyncStatusBar';
 import IntakeForm from './components/IntakeForm';
+import ChainVerifyPanel from './components/ChainVerifyPanel';
 import { getQueuedCount, subscribeQueueChange } from './db';
 
 async function readQueueCount() {
@@ -160,20 +161,9 @@ export default function App() {
           role="tabpanel"
           aria-labelledby="tab-chain-feed"
           data-refresh-key={refreshKey}
-          className={`mx-auto max-w-2xl rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 ${
-            activeTab === 'chain-feed' ? 'block' : 'hidden'
-          }`}
+          className={activeTab === 'chain-feed' ? 'block' : 'hidden'}
         >
-          <h2 className="text-base font-bold text-slate-900">
-            {lang === 'kn'
-              ? 'ಚೈನ್ ಪರಿಶೀಲನೆ ಮತ್ತು ಲಾಟ್ ಪಟ್ಟಿ'
-              : 'Chain Verification & Lot Feed'}
-          </h2>
-          <p className="mt-1 text-xs text-slate-600">
-            {lang === 'kn'
-              ? 'ChainVerify ಮತ್ತು Lot Feed ಘಟಕಗಳಿಗೆ ಮೀಸಲಾದ ಸ್ಥಳ.'
-              : 'Placeholder slot for ChainVerify and Lot Feed.'}
-          </p>
+          <ChainVerifyPanel refreshKey={refreshKey} />
         </section>
       </main>
     </div>
