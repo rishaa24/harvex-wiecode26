@@ -213,9 +213,30 @@ def run_e2e_flow() -> None:
     assert pdf_bytes.startswith(b"%PDF-"), "Certificate response does not start with %PDF- magic bytes"
     assert len(pdf_bytes) > 1000, f"PDF byte length unexpectedly small: {len(pdf_bytes)}"
 
-    # Also validate demo seed endpoint
+    # Also validate demo seed endpoint and live SQLite DB tables inspector endpoint
     seed_code, seed_resp = http_json("POST", "/api/seed-demo")
     assert seed_code == 200 and seed_resp["total_lots"] >= 3
+
+    db_code, db_resp = http_json("GET", "/api/db/tables")
+    assert db_code == 200, f"Expected 200 for /api/db/tables, got {db_code}"
+    assert isinstance(db_resp.get("lots"), list) and isinstance(db_resp.get("lot_events"), list)
+    matching_lot = next((l for l in db_resp["lots"] if l["lot_code"] == tomato_code), None)
+    assert matching_lot is not None, f"Lot {tomato_code} missing from /api/db/tables lots"
+    for col in (
+        "lot_code",
+        "crop",
+        "grade",
+        "dispatch_weight_kg",
+        "arrival_weight_kg",
+        "variance_pct",
+        "discrepancy_flagged",
+        "chain_head_hash",
+    ):
+        assert col in matching_lot, f"Column '{col}' missing in /api/db/tables lot row"
+    matching_events = [e for e in db_resp["lot_events"] if e["lot_code"] == tomato_code]
+    assert len(matching_events) == 2, f"Expected 2 events for {tomato_code}, got {len(matching_events)}"
+    for col in ("id", "lot_code", "event_type", "prev_hash", "event_hash"):
+        assert col in matching_events[0], f"Column '{col}' missing in /api/db/tables event row"
 
     print(
         f"ALL HARVEX E2E CHECKS PASSED: copra={copra_code}, ragi={ragi_code}, "

@@ -1,5 +1,6 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import LocalDbInspector from "./LocalDbInspector";
+import "./ChainVerifyPanel.css";
 
 const DEFAULT_API_BASE = "http://localhost:8000";
 
@@ -157,15 +158,21 @@ export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE, refreshKe
         throw new Error(`Demo seed failed (HTTP ${res.status}): ${errBody}`);
       }
       const data = await res.json();
-      const firstSeeded =
-        Array.isArray(data.seeded_lot_codes) && data.seeded_lot_codes.length > 0
-          ? data.seeded_lot_codes[0]
-          : null;
+      const seededCodes = Array.isArray(data.seeded_lot_codes)
+        ? data.seeded_lot_codes
+        : Array.isArray(data.seeded)
+        ? data.seeded
+        : [];
+      const seededCount =
+        typeof data.seeded_count === "number"
+          ? data.seeded_count
+          : seededCodes.length;
+      const firstSeeded = seededCodes.length > 0 ? seededCodes[0] : null;
       await fetchLots(firstSeeded);
       setStatusBanner(
-        data.seeded_count > 0
-          ? `Seeded ${data.seeded_count} demo lot(s) into the ledger.`
-          : `Demo lots already present (${data.total_lots ?? lots.length} total lots).`
+        seededCount > 0
+          ? `Seeded ${seededCount} demo lot(s) into the ledger.`
+          : `Demo lots already present (${data.total_lots ?? data.lots?.length ?? lots.length} total lots).`
       );
     } catch (err) {
       setErrorMessage(err.message || "Failed to load demo lots.");
