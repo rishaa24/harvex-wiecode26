@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+import LocalDbInspector from "./LocalDbInspector";
 
 const DEFAULT_API_BASE = "http://localhost:8000";
 
@@ -32,7 +33,7 @@ function getDiscrepancyBadge(lot) {
   };
 }
 
-export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE }) {
+export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE, refreshKey = 0 }) {
   const baseUrl = apiBase.replace(/\/+$/, "");
 
   const [lots, setLots] = useState([]);
@@ -44,6 +45,7 @@ export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE }) {
   const [verifyResult, setVerifyResult] = useState(null);
   const [statusBanner, setStatusBanner] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [localRefreshTick, setLocalRefreshTick] = useState(0);
 
   const fetchLots = useCallback(
     async (preferredLotCode = null) => {
@@ -57,6 +59,7 @@ export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE }) {
         const data = await res.json();
         const items = Array.isArray(data) ? data : [];
         setLots(items);
+        setLocalRefreshTick((prev) => prev + 1);
 
         if (items.length === 0) {
           setSelectedLotCode(null);
@@ -78,7 +81,7 @@ export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE }) {
 
   useEffect(() => {
     fetchLots();
-  }, [fetchLots]);
+  }, [fetchLots, refreshKey]);
 
   const filteredLots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -446,6 +449,13 @@ export default function ChainVerifyPanel({ apiBase = DEFAULT_API_BASE }) {
           )}
         </div>
       </div>
+
+      {/* Live Local SQLite DB (harvex_local.db) Inspector */}
+      <LocalDbInspector
+        apiBase={baseUrl}
+        refreshKey={refreshKey + localRefreshTick}
+        selectedLotCode={selectedLotCode || ""}
+      />
     </section>
   );
 }
