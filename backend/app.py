@@ -246,6 +246,89 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.post("/api/seed-demo")
+def seed_demo_lots() -> dict[str, Any]:
+    """Idempotently populate representative copra, ragi, and heatwave tomato demo lots."""
+    demo_specs = [
+        {
+            "lot": LotCreate(
+                lot_code="HVX-DEMO-COPRA-01",
+                crop="copra",
+                weight_kg=500.0,
+                metric_value=5.4,
+                defect_pct=1.2,
+                fm_pct=0.3,
+                farmer_name="Ramesh Gowda",
+                fpo_name="Tumkur Coconut FPO",
+                origin="Tiptur, Karnataka",
+                notes="Sun-dried milling copra batch",
+            ),
+            "handover": HandoverCreate(
+                lot_code="HVX-DEMO-COPRA-01",
+                arrival_weight_kg=495.0,
+                tolerance_pct=2.0,
+            ),
+        },
+        {
+            "lot": LotCreate(
+                lot_code="HVX-DEMO-RAGI-01",
+                crop="ragi",
+                weight_kg=750.0,
+                metric_value=9.8,
+                defect_pct=1.4,
+                fm_pct=0.6,
+                farmer_name="Lakshmi Devi",
+                fpo_name="Mandya Millet Collective",
+                origin="Mandya, Karnataka",
+                notes="Cleaned finger millet pooled dispatch",
+            ),
+            "handover": HandoverCreate(
+                lot_code="HVX-DEMO-RAGI-01",
+                arrival_weight_kg=702.0,
+                tolerance_pct=2.0,
+            ),
+        },
+        {
+            "lot": LotCreate(
+                lot_code="HVX-DEMO-TOMATO-HW",
+                crop="tomato",
+                weight_kg=240.0,
+                metric_value=8.0,
+                defect_pct=2.0,
+                fm_pct=0.4,
+                temp_c=41.0,
+                humidity_pct=68.0,
+                farmer_name="Suresh Patil",
+                fpo_name="Kolar Fresh Growers FPO",
+                origin="Kolar, Karnataka",
+                notes="41°C heatwave transit alert lot",
+            ),
+            "handover": None,
+        },
+    ]
+
+    created_codes: list[str] = []
+    for spec in demo_specs:
+        lot_req: LotCreate = spec["lot"]
+        with get_conn() as conn:
+            exists = conn.execute(
+                "SELECT id FROM lots WHERE lot_code = ?", (lot_req.lot_code,)
+            ).fetchone()
+        if exists is None:
+            create_lot(lot_req)
+            created_codes.append(str(lot_req.lot_code))
+            if spec["handover"] is not None:
+                record_handover(spec["handover"])
+
+    lots = list_lots()
+    return {
+        "seeded_count": len(created_codes),
+        "seeded_lot_codes": created_codes,
+        "total_lots": len(lots),
+        "lots": lots,
+    }
+
+
 @app.post("/api/lots", status_code=201)
 def create_lot(payload: LotCreate) -> dict[str, Any]:
     crop_norm = payload.crop.strip().lower()
