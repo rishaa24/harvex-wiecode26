@@ -5,8 +5,12 @@ import {
   CheckCircle2,
   CloudOff,
   Sparkles,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { enqueueLot } from '../db';
+import { formatFarmerGuidance, formatGradeLabel } from '../utils/triageFormat';
 
 const API_URL =
   import.meta.env?.VITE_API_URL || 'http://localhost:8000/api/lots';
@@ -117,9 +121,42 @@ export default function IntakeForm({
   const [errorMsg, setErrorMsg] = useState('');
   const [queuedItem, setQueuedItem] = useState(null);
   const [triageResult, setTriageResult] = useState(null);
+  const [showAuditProof, setShowAuditProof] = useState(false);
 
   const isTomato = form.crop === 'tomato';
   const isHeatwaveActive = Number(form.temp_c) >= 41;
+
+  const sanityWarnings = [];
+  if (form.weight_kg.trim() !== '') {
+    const w = Number(form.weight_kg);
+    if (Number.isFinite(w) && (w < 5 || w > 5000)) {
+      sanityWarnings.push(
+        lang === 'kn'
+          ? `ತೂಕ (${w} ಕೆಜಿ) ಸಾಮಾನ್ಯ 5–5000 ಕೆಜಿ ವ್ಯಾಪ್ತಿಯಿಂದ ಹೊರಗಿದೆ.`
+          : `Weight (${w} kg) is outside the typical 5–5000 kg range.`,
+      );
+    }
+  }
+  if (!isTomato && form.moisture_pct.trim() !== '') {
+    const m = Number(form.moisture_pct);
+    if (Number.isFinite(m) && (m < 4 || m > 30)) {
+      sanityWarnings.push(
+        lang === 'kn'
+          ? `ತೇವಾಂಶ (${m}%) ಸಾಮಾನ್ಯ 4–30% ವ್ಯಾಪ್ತಿಯಿಂದ ಹೊರಗಿದೆ.`
+          : `Moisture (${m}%) is outside the typical 4–30% range.`,
+      );
+    }
+  }
+  if (form.temp_c.trim() !== '') {
+    const tc = Number(form.temp_c);
+    if (Number.isFinite(tc) && (tc < 10 || tc > 48)) {
+      sanityWarnings.push(
+        lang === 'kn'
+          ? `ತಾಪಮಾನ (${tc}°C) ಸಾಮಾನ್ಯ 10–48°C ವ್ಯಾಪ್ತಿಯಿಂದ ಹೊರಗಿದೆ.`
+          : `Temperature (${tc}°C) is outside the typical 10–48°C range.`,
+      );
+    }
+  }
 
   const handleCropChange = (nextCrop) => {
     setForm((prev) => ({
@@ -520,6 +557,27 @@ export default function IntakeForm({
           </div>
         </div>
 
+        {sanityWarnings.length > 0 && (
+          <div
+            role="status"
+            className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 ring-1 ring-amber-300"
+          >
+            <div className="flex items-center gap-1.5 font-semibold">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span>
+                {lang === 'kn'
+                  ? 'ಪ್ರಾಯೋಗಿಕ ಎಚ್ಚರಿಕೆ (ಸಲ್ಲಿಕೆಗೆ ಅಡ್ಡಿಯಿಲ್ಲ):'
+                  : 'Sanity Check Warning (non-blocking):'}
+              </span>
+            </div>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {sanityWarnings.map((warn, idx) => (
+                <li key={idx}>{warn}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {errorMsg && (
           <p
             role="alert"
@@ -553,27 +611,37 @@ export default function IntakeForm({
 
       {triageResult && (
         <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-emerald-950 ring-1 ring-emerald-300">
-          <div className="mb-2 flex items-center gap-2 text-sm font-bold">
-            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-            {t.triageTitle}
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+              {t.triageTitle}
+            </div>
+            {triageResult.lot_code && (
+              <span className="rounded-full bg-emerald-700 px-3 py-1 font-mono text-xs font-bold text-white">
+                {lang === 'kn' ? 'ಸಲ್ಲಿಸಿದ ಲಾಟ್ ಕೋಡ್:' : 'Submitted Lot Code:'}{' '}
+                {triageResult.lot_code}
+              </span>
+            )}
           </div>
           <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
             <div>
               <dt className="font-semibold text-emerald-800">{t.grade}</dt>
-              <dd className="font-bold">{triageResult.grade ?? '—'}</dd>
+              <dd className="font-bold">
+                {formatGradeLabel(triageResult.grade)}
+              </dd>
             </div>
             <div>
               <dt className="font-semibold text-emerald-800">{t.safeHours}</dt>
               <dd className="font-bold">{triageResult.safe_hours ?? '—'}</dd>
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <dt className="font-semibold text-emerald-800">{t.triageRoute}</dt>
-              <dd className="font-bold">{triageResult.triage_route ?? '—'}</dd>
-            </div>
-            <div>
-              <dt className="font-semibold text-emerald-800">{t.chainHash}</dt>
-              <dd className="break-all font-mono">
-                {triageResult.chain_head_hash ?? '—'}
+              <dd className="font-bold">
+                {formatFarmerGuidance(
+                  triageResult.triage_route,
+                  triageResult.safe_hours,
+                  lang,
+                )}
               </dd>
             </div>
             <div className="sm:col-span-2">
@@ -583,6 +651,26 @@ export default function IntakeForm({
               <dd>{triageResult.triage_reason ?? '—'}</dd>
             </div>
           </dl>
+
+          <div className="mt-3 border-t border-emerald-200 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowAuditProof((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline"
+            >
+              {showAuditProof ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+              {lang === 'kn' ? 'ತಾಂತ್ರಿಕ ಆಡಿಟ್ ಪುರಾವೆ' : 'Technical Audit Proof'}
+            </button>
+            {showAuditProof && (
+              <div className="mt-1.5 rounded-lg bg-white/80 p-2 font-mono text-[11px] break-all text-slate-800 ring-1 ring-emerald-200">
+                {triageResult.chain_head_hash ?? '—'}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </section>

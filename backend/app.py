@@ -216,6 +216,7 @@ def evaluate_lot(
 
 def row_to_lot_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
+    data["dispatch_weight_kg"] = data["weight_kg"]
     data["discrepancy_flagged"] = bool(data["discrepancy_flagged"])
     return data
 
@@ -266,12 +267,12 @@ def _create_lot_record(conn: sqlite3.Connection, payload: LotCreate) -> dict[str
     created_at = utc_now_iso()
 
     existing = conn.execute(
-        "SELECT id FROM lots WHERE lot_code = ?", (lot_code,)
+        "SELECT * FROM lots WHERE lot_code = ?", (lot_code,)
     ).fetchone()
     if existing is not None:
-        raise HTTPException(
-            status_code=409, detail=f"Lot '{lot_code}' already exists"
-        )
+        data = row_to_lot_dict(existing)
+        data["duplicate"] = True
+        return data
 
     event_payload = {
         "crop": crop_norm,
@@ -337,6 +338,11 @@ def _apply_handover_record(
     if lot is None:
         raise HTTPException(
             status_code=404, detail=f"Lot '{payload.lot_code}' not found"
+        )
+    if lot["arrival_weight_kg"] is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Handover already recorded for this lot. Duplicate handover blocked.",
         )
 
     dispatch_weight = float(lot["weight_kg"])
@@ -576,26 +582,64 @@ def verify_lot_chain(lot_code: str) -> dict[str, Any]:
     }
 
 
+def format_triage_guidance(triage_route: str, safe_hours: float) -> str:
+    """Return farmer-friendly triage guidance for a route and shelf-life window."""
+    hrs = int(round(float(safe_hours)))
+    mapping = {
+        "COLD_OR_LOCAL_TRIAGE": f"Priority Cold / Local Sale ({hrs} hrs)",
+        "POOLED_DISPATCH": f"Pooled FPO Dispatch ({hrs} hrs)",
+        "LOCAL_MANDI": f"Immediate Local Mandi Sale ({hrs} hrs)",
+    }
+    return mapping.get(triage_route, str(triage_route).replace("_", " "))
+
+
 @app.get("/api/lots/{lot_code}/certificate.pdf")
 def get_lot_certificate(lot_code: str) -> StreamingResponse:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM lots WHERE lot_code = ?", (lot_code,)
         ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Lot '{lot_code}' not found")
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Lot '{lot_code}' not found")
+        latest_event = conn.execute(
+            "SELECT * FROM lot_events WHERE lot_code = ? ORDER BY seq DESC LIMIT 1",
+            (lot_code,),
+        ).fetchone()
 
     lot = row_to_lot_dict(row)
+    chain_head_hash = (
+        str(latest_event["event_hash"])
+        if latest_event is not None
+        else str(lot["chain_head_hash"])
+    )
+    grade_label = str(lot["grade"]).replace("GRADE_", "Grade ")
+    triage_guidance = format_triage_guidance(
+        str(lot["triage_route"]), float(lot["safe_hours"])
+    )
 
-    qr_payload = json.dumps(
-        {
-            "lot_code": lot["lot_code"],
-            "crop": lot["crop"],
-            "grade": lot["grade"],
-            "triage_route": lot["triage_route"],
-            "chain_head_hash": lot["chain_head_hash"],
-        },
-        separators=(",", ":"),
+    if lot["arrival_weight_kg"] is not None:
+        tol = lot["tolerance_pct"] if lot["tolerance_pct"] is not None else 2.0
+        handover_status = (
+            "DISCREPANCY FLAGGED"
+            if lot["discrepancy_flagged"]
+            else f"VERIFIED WITHIN {tol}% TOLERANCE"
+        )
+        arrival_line = f"Arrival: {lot['arrival_weight_kg']} kg"
+        variance_line = f"Variance: {lot['variance_pct']}%"
+    else:
+        handover_status = "PENDING HANDOVER"
+        arrival_line = "Arrival: Pending Handover"
+        variance_line = "Variance: N/A"
+
+    qr_payload = "\n".join(
+        [
+            f"HARVEX Lot: {lot['lot_code']}",
+            f"Crop: {str(lot['crop']).upper()} | {grade_label}",
+            f"Guidance: {triage_guidance}",
+            f"Dispatch: {lot['weight_kg']} kg | {arrival_line}",
+            f"{variance_line} | Status: {handover_status}",
+            f"Chain Head: {chain_head_hash}",
+        ]
     )
     qr_img = qrcode.make(qr_payload)
     qr_buf = io.BytesIO()
@@ -627,9 +671,12 @@ def get_lot_certificate(lot_code: str) -> StreamingResponse:
         ("Metric Value", f"{lot['metric_value']}"),
         ("Defect %", f"{lot['defect_pct']}%"),
         ("Foreign Matter %", f"{lot['fm_pct']}%"),
-        ("Grade", lot["grade"]),
+        ("Grade", grade_label),
         ("Safe Shelf Life (hours)", f"{lot['safe_hours']}"),
-        ("Triage Route", lot["triage_route"]),
+        (
+            "Triage Action",
+            f"{triage_guidance} (Safe Window: {lot['safe_hours']} hrs)",
+        ),
         ("Created At (UTC)", lot["created_at"]),
     ]
     if lot.get("farmer_name"):
@@ -667,8 +714,8 @@ def get_lot_certificate(lot_code: str) -> StreamingResponse:
     c.setFont("Helvetica-Bold", 12)
     c.drawString(50, y, "Cryptographic Chain Head")
     y -= 18
-    c.setFont("Courier", 9)
-    c.drawString(60, y, lot["chain_head_hash"])
+    c.setFont("Courier", 8.5)
+    c.drawString(60, y, chain_head_hash)
 
     qr_reader = ImageReader(qr_buf)
     c.drawImage(qr_reader, width - 190, height - 240, width=130, height=130)

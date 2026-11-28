@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import SyncStatusBar from './components/SyncStatusBar';
 import IntakeForm from './components/IntakeForm';
+import LotQRCard from './components/LotQRCard';
+import ReceiverView from './components/ReceiverView';
 import ChainVerifyPanel from './components/ChainVerifyPanel';
 import { getQueuedCount, subscribeQueueChange } from './db';
 
@@ -136,24 +138,21 @@ export default function App() {
           id="panel-qr-receiver"
           role="tabpanel"
           aria-labelledby="tab-qr-receiver"
-          className={`mx-auto max-w-2xl rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 ${
+          className={`mx-auto max-w-2xl space-y-4 ${
             activeTab === 'qr-receiver' ? 'block' : 'hidden'
           }`}
         >
-          <h2 className="text-base font-bold text-slate-900">
-            {lang === 'kn' ? 'QR ಮತ್ತು ಸ್ವೀಕಾರಕ ವೀಕ್ಷಣೆ' : 'QR & Receiver View'}
-          </h2>
-          <p className="mt-1 text-xs text-slate-600">
-            {lang === 'kn'
-              ? 'LotQRCard ಮತ್ತು ReceiverView ಘಟಕಗಳಿಗೆ ಮೀಸಲಾದ ಸ್ಥಳ.'
-              : 'Placeholder slot for LotQRCard and ReceiverView.'}
-          </p>
-          {latestLot?.lot_code && (
-            <p className="mt-3 font-mono text-xs text-emerald-700">
-              {lang === 'kn' ? 'ಇತ್ತೀಚಿನ ಸಿಂಕ್ ಆದ ಲಾಟ್:' : 'Latest synced lot:'}{' '}
-              {latestLot.lot_code}
-            </p>
-          )}
+          <LotQRCard lot={latestLot} lang={lang} />
+          <ReceiverView
+            latestLot={latestLot}
+            refreshKey={refreshKey}
+            lang={lang}
+            onLotLoaded={(data) => setLatestLot(data)}
+            onHandoverComplete={(updated) => {
+              setLatestLot(updated);
+              setRefreshKey((prev) => prev + 1);
+            }}
+          />
         </section>
 
         <section
