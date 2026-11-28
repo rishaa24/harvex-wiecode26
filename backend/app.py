@@ -246,8 +246,8 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/lots", status_code=201)
-def create_lot(payload: LotCreate) -> dict[str, Any]:
+def _create_lot_record(conn: sqlite3.Connection, payload: LotCreate) -> dict[str, Any]:
+    """Evaluate a lot, append its LOT_INTAKE event, and insert it into SQLite."""
     crop_norm = payload.crop.strip().lower()
     grade, safe_hours, triage_route = evaluate_lot(
         crop=crop_norm,
@@ -265,68 +265,134 @@ def create_lot(payload: LotCreate) -> dict[str, Any]:
     )
     created_at = utc_now_iso()
 
-    with get_conn() as conn:
-        existing = conn.execute(
-            "SELECT id FROM lots WHERE lot_code = ?", (lot_code,)
-        ).fetchone()
-        if existing is not None:
-            raise HTTPException(
-                status_code=409, detail=f"Lot '{lot_code}' already exists"
-            )
-
-        event_payload = {
-            "crop": crop_norm,
-            "weight_kg": payload.weight_kg,
-            "metric_value": payload.metric_value,
-            "defect_pct": payload.defect_pct,
-            "fm_pct": payload.fm_pct,
-            "temp_c": payload.temp_c,
-            "humidity_pct": payload.humidity_pct,
-            "grade": grade,
-            "safe_hours": safe_hours,
-            "triage_route": triage_route,
-        }
-        head_hash = append_event(
-            conn=conn,
-            lot_code=lot_code,
-            event_type="LOT_INTAKE",
-            payload=event_payload,
-            created_at=created_at,
+    existing = conn.execute(
+        "SELECT id FROM lots WHERE lot_code = ?", (lot_code,)
+    ).fetchone()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409, detail=f"Lot '{lot_code}' already exists"
         )
-        conn.execute(
-            """
-            INSERT INTO lots (
-                lot_code, crop, weight_kg, metric_value, defect_pct, fm_pct,
-                temp_c, humidity_pct, farmer_name, fpo_name, origin, notes,
-                grade, safe_hours, triage_route, chain_head_hash, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                lot_code,
-                crop_norm,
-                payload.weight_kg,
-                payload.metric_value,
-                payload.defect_pct,
-                payload.fm_pct,
-                payload.temp_c,
-                payload.humidity_pct,
-                payload.farmer_name,
-                payload.fpo_name,
-                payload.origin,
-                payload.notes,
-                grade,
-                safe_hours,
-                triage_route,
-                head_hash,
-                created_at,
-            ),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM lots WHERE lot_code = ?", (lot_code,)
-        ).fetchone()
 
+    event_payload = {
+        "crop": crop_norm,
+        "weight_kg": payload.weight_kg,
+        "metric_value": payload.metric_value,
+        "defect_pct": payload.defect_pct,
+        "fm_pct": payload.fm_pct,
+        "temp_c": payload.temp_c,
+        "humidity_pct": payload.humidity_pct,
+        "grade": grade,
+        "safe_hours": safe_hours,
+        "triage_route": triage_route,
+    }
+    head_hash = append_event(
+        conn=conn,
+        lot_code=lot_code,
+        event_type="LOT_INTAKE",
+        payload=event_payload,
+        created_at=created_at,
+    )
+    conn.execute(
+        """
+        INSERT INTO lots (
+            lot_code, crop, weight_kg, metric_value, defect_pct, fm_pct,
+            temp_c, humidity_pct, farmer_name, fpo_name, origin, notes,
+            grade, safe_hours, triage_route, chain_head_hash, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            lot_code,
+            crop_norm,
+            payload.weight_kg,
+            payload.metric_value,
+            payload.defect_pct,
+            payload.fm_pct,
+            payload.temp_c,
+            payload.humidity_pct,
+            payload.farmer_name,
+            payload.fpo_name,
+            payload.origin,
+            payload.notes,
+            grade,
+            safe_hours,
+            triage_route,
+            head_hash,
+            created_at,
+        ),
+    )
+    row = conn.execute(
+        "SELECT * FROM lots WHERE lot_code = ?", (lot_code,)
+    ).fetchone()
     return row_to_lot_dict(row)
+
+
+def _apply_handover_record(
+    conn: sqlite3.Connection, payload: HandoverCreate
+) -> dict[str, Any]:
+    """Record receiver handover, update discrepancy fields, and extend the hash chain."""
+    handover_at = utc_now_iso()
+    lot = conn.execute(
+        "SELECT * FROM lots WHERE lot_code = ?", (payload.lot_code,)
+    ).fetchone()
+    if lot is None:
+        raise HTTPException(
+            status_code=404, detail=f"Lot '{payload.lot_code}' not found"
+        )
+
+    dispatch_weight = float(lot["weight_kg"])
+    variance_pct = round(
+        ((payload.arrival_weight_kg - dispatch_weight) / dispatch_weight) * 100.0,
+        2,
+    )
+    discrepancy_flagged = abs(variance_pct) > payload.tolerance_pct
+
+    event_payload = {
+        "dispatch_weight_kg": dispatch_weight,
+        "arrival_weight_kg": payload.arrival_weight_kg,
+        "tolerance_pct": payload.tolerance_pct,
+        "variance_pct": variance_pct,
+        "discrepancy_flagged": discrepancy_flagged,
+    }
+    new_head_hash = append_event(
+        conn=conn,
+        lot_code=payload.lot_code,
+        event_type="RECEIVER_HANDOVER",
+        payload=event_payload,
+        created_at=handover_at,
+    )
+    conn.execute(
+        """
+        UPDATE lots
+        SET arrival_weight_kg = ?,
+            tolerance_pct = ?,
+            variance_pct = ?,
+            discrepancy_flagged = ?,
+            handover_at = ?,
+            chain_head_hash = ?
+        WHERE lot_code = ?
+        """,
+        (
+            payload.arrival_weight_kg,
+            payload.tolerance_pct,
+            variance_pct,
+            1 if discrepancy_flagged else 0,
+            handover_at,
+            new_head_hash,
+            payload.lot_code,
+        ),
+    )
+    updated = conn.execute(
+        "SELECT * FROM lots WHERE lot_code = ?", (payload.lot_code,)
+    ).fetchone()
+    return row_to_lot_dict(updated)
+
+
+@app.post("/api/lots", status_code=201)
+def create_lot(payload: LotCreate) -> dict[str, Any]:
+    with get_conn() as conn:
+        lot = _create_lot_record(conn, payload)
+        conn.commit()
+    return lot
 
 
 @app.get("/api/lots")
@@ -349,64 +415,85 @@ def get_lot(lot_code: str) -> dict[str, Any]:
 
 @app.post("/api/handover")
 def record_handover(payload: HandoverCreate) -> dict[str, Any]:
-    handover_at = utc_now_iso()
     with get_conn() as conn:
-        lot = conn.execute(
-            "SELECT * FROM lots WHERE lot_code = ?", (payload.lot_code,)
-        ).fetchone()
-        if lot is None:
-            raise HTTPException(
-                status_code=404, detail=f"Lot '{payload.lot_code}' not found"
-            )
-
-        dispatch_weight = float(lot["weight_kg"])
-        variance_pct = round(
-            ((payload.arrival_weight_kg - dispatch_weight) / dispatch_weight) * 100.0,
-            2,
-        )
-        discrepancy_flagged = abs(variance_pct) > payload.tolerance_pct
-
-        event_payload = {
-            "dispatch_weight_kg": dispatch_weight,
-            "arrival_weight_kg": payload.arrival_weight_kg,
-            "tolerance_pct": payload.tolerance_pct,
-            "variance_pct": variance_pct,
-            "discrepancy_flagged": discrepancy_flagged,
-        }
-        new_head_hash = append_event(
-            conn=conn,
-            lot_code=payload.lot_code,
-            event_type="RECEIVER_HANDOVER",
-            payload=event_payload,
-            created_at=handover_at,
-        )
-        conn.execute(
-            """
-            UPDATE lots
-            SET arrival_weight_kg = ?,
-                tolerance_pct = ?,
-                variance_pct = ?,
-                discrepancy_flagged = ?,
-                handover_at = ?,
-                chain_head_hash = ?
-            WHERE lot_code = ?
-            """,
-            (
-                payload.arrival_weight_kg,
-                payload.tolerance_pct,
-                variance_pct,
-                1 if discrepancy_flagged else 0,
-                handover_at,
-                new_head_hash,
-                payload.lot_code,
-            ),
-        )
+        updated = _apply_handover_record(conn, payload)
         conn.commit()
-        updated = conn.execute(
-            "SELECT * FROM lots WHERE lot_code = ?", (payload.lot_code,)
-        ).fetchone()
+    return updated
 
-    return row_to_lot_dict(updated)
+
+DEMO_LOTS: list[LotCreate] = [
+    LotCreate(
+        lot_code="LOT-COPRA-101",
+        crop="copra",
+        weight_kg=500.0,
+        metric_value=5.6,
+        defect_pct=1.0,
+        fm_pct=0.5,
+        temp_c=29.0,
+        humidity_pct=65.0,
+    ),
+    LotCreate(
+        lot_code="LOT-RAGI-102",
+        crop="ragi",
+        weight_kg=350.0,
+        metric_value=13.4,
+        defect_pct=2.5,
+        fm_pct=1.0,
+        temp_c=31.0,
+        humidity_pct=70.0,
+    ),
+    LotCreate(
+        lot_code="LOT-TOM-103",
+        crop="tomato",
+        weight_kg=250.0,
+        metric_value=7.5,
+        defect_pct=1.5,
+        fm_pct=0.2,
+        temp_c=41.0,
+        humidity_pct=78.0,
+    ),
+]
+
+
+@app.post("/api/seed-demo")
+def seed_demo() -> dict[str, Any]:
+    """Idempotently seed the three demo lots and apply the demo handover on LOT-COPRA-101."""
+    seeded: list[str] = []
+    existing: list[str] = []
+    lots: list[dict[str, Any]] = []
+
+    with get_conn() as conn:
+        for demo_lot in DEMO_LOTS:
+            lot_code = demo_lot.lot_code
+            assert lot_code is not None
+            row = conn.execute(
+                "SELECT * FROM lots WHERE lot_code = ?", (lot_code,)
+            ).fetchone()
+            if row is None:
+                lot_dict = _create_lot_record(conn, demo_lot)
+                seeded.append(lot_code)
+            else:
+                lot_dict = row_to_lot_dict(row)
+                existing.append(lot_code)
+
+            if lot_code == "LOT-COPRA-101" and lot_dict["handover_at"] is None:
+                lot_dict = _apply_handover_record(
+                    conn,
+                    HandoverCreate(
+                        lot_code="LOT-COPRA-101",
+                        arrival_weight_kg=480.0,
+                        tolerance_pct=2.0,
+                    ),
+                )
+
+            lots.append(lot_dict)
+        conn.commit()
+
+    return {
+        "seeded": seeded,
+        "existing": existing,
+        "lots": lots,
+    }
 
 
 @app.get("/api/lots/{lot_code}/verify")
