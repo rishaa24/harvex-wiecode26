@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useCallback } from "react";
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const DEFAULT_API_BASE = "http://localhost:8000";
 
 function truncateHash(hash, len = 12) {
   if (!hash) return "—";
@@ -8,7 +8,12 @@ function truncateHash(hash, len = 12) {
   return `${hash.slice(0, len)}…${hash.slice(-6)}`;
 }
 
-export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" }) {
+export default function LocalDbInspector({
+  apiBase = DEFAULT_API_BASE,
+  refreshKey = 0,
+  selectedLotCode = "",
+}) {
+  const baseUrl = (apiBase || DEFAULT_API_BASE).replace(/\/+$/, "");
   const [tables, setTables] = useState({ lots: [], lot_events: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -17,14 +22,14 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
   const [activeLotFilter, setActiveLotFilter] = useState(selectedLotCode || "ALL");
 
   useEffect(() => {
-    if (selectedLotCode) setActiveLotFilter(selectedLotCode);
+    setActiveLotFilter(selectedLotCode || "ALL");
   }, [selectedLotCode]);
 
   const fetchDbTables = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`${API_BASE}/api/db/tables`);
+      const res = await fetch(`${baseUrl}/api/db/tables`);
       if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to read harvex_local.db`);
       const data = await res.json();
       setTables({
@@ -37,7 +42,7 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [baseUrl]);
 
   useEffect(() => {
     fetchDbTables();
@@ -46,7 +51,7 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
   const handleVerifyChain = async (lotCode) => {
     setVerifyMap((prev) => ({ ...prev, [lotCode]: { loading: true } }));
     try {
-      const res = await fetch(`${API_BASE}/api/lots/${encodeURIComponent(lotCode)}/verify`);
+      const res = await fetch(`${baseUrl}/api/lots/${encodeURIComponent(lotCode)}/verify`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Verification failed");
       const isValid = Boolean(data.valid ?? data.verified ?? data.intact);
@@ -69,14 +74,8 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
   };
 
   const handleDownloadPdf = (lotCode) => {
-    const url = `${API_BASE}/api/lots/${encodeURIComponent(lotCode)}/certificate.pdf`;
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `${lotCode}_certificate.pdf`);
-    link.target = "_blank";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const url = `${baseUrl}/api/lots/${encodeURIComponent(lotCode)}/certificate.pdf`;
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const visibleLots =
@@ -90,27 +89,25 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
       : tables.lot_events.filter((e) => e.lot_code === activeLotFilter);
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+    <div className="hv-card" style={{ marginTop: "1.5rem" }}>
+      <div className="hv-card-top" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
         <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <h3 className="text-base font-semibold text-slate-900">
-              Live Local SQLite Inspector (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">harvex_local.db</code>)
-            </h3>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Real-time audit view of offline SQLite state &amp; cryptographic hash chain
+          <h2 className="hv-card-title">
+            Live Local SQLite DB (<code>harvex_local.db</code>)
+          </h2>
+          <p className="hv-muted-note" style={{ marginTop: "0.25rem" }}>
+            Direct judge inspection of SQLite tables &amp; append-only SHA-256 chain
             {lastUpdated ? ` • Synced at ${lastUpdated}` : ""}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
           <select
             value={activeLotFilter}
             onChange={(e) => setActiveLotFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
-            aria-label="Filter by lot code"
+            className="hv-search-input"
+            style={{ width: "auto" }}
+            aria-label="Filter SQLite rows by lot code"
           >
             <option value="ALL">All Lots ({tables.lots.length})</option>
             {tables.lots.map((lot) => (
@@ -122,120 +119,98 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
 
           <button
             type="button"
+            className="hv-btn hv-btn-secondary"
             onClick={fetchDbTables}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
           >
-            {loading ? "Refreshing..." : "Refresh DB"}
+            {loading ? "Refreshing DB..." : "Refresh DB"}
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {error}
+        <div className="hv-alert hv-alert-error" role="alert" style={{ marginTop: "0.75rem" }}>
+          <strong>DB Error:</strong> {error}
         </div>
       )}
 
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-            Table: <code>lots</code> ({visibleLots.length} rows)
-          </h4>
-          <span className="text-[11px] text-slate-400">
-            Verify SHA-256 chain &amp; export live QR certificate directly per row
-          </span>
-        </div>
-
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 font-semibold text-slate-700">
-              <tr>
-                <th className="px-3 py-2.5">lot_code</th>
-                <th className="px-3 py-2.5">crop</th>
-                <th className="px-3 py-2.5">grade</th>
-                <th className="px-3 py-2.5 text-right">dispatch_weight_kg</th>
-                <th className="px-3 py-2.5 text-right">arrival_weight_kg</th>
-                <th className="px-3 py-2.5 text-right">variance_pct</th>
-                <th className="px-3 py-2.5 text-center">discrepancy_flagged</th>
-                <th className="px-3 py-2.5">chain_head_hash</th>
-                <th className="px-3 py-2.5 text-right">Judge E2E Actions</th>
+      {/* Table 1: lots */}
+      <div style={{ marginTop: "1rem" }}>
+        <h3 style={{ fontSize: "0.85rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+          Table: <code>lots</code> ({visibleLots.length} rows)
+        </h3>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8rem", textAlign: "left" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(148,163,184,0.3)" }}>
+                <th style={{ padding: "0.5rem" }}>lot_code</th>
+                <th style={{ padding: "0.5rem" }}>crop</th>
+                <th style={{ padding: "0.5rem" }}>grade</th>
+                <th style={{ padding: "0.5rem" }}>dispatch_weight_kg</th>
+                <th style={{ padding: "0.5rem" }}>arrival_weight_kg</th>
+                <th style={{ padding: "0.5rem" }}>variance_pct</th>
+                <th style={{ padding: "0.5rem" }}>discrepancy_flagged</th>
+                <th style={{ padding: "0.5rem" }}>chain_head_hash</th>
+                <th style={{ padding: "0.5rem", textAlign: "right" }}>Live Audit Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
+            <tbody>
               {visibleLots.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-3 py-6 text-center text-slate-400">
-                    No rows found in <code>lots</code>. Create a dispatch batch to populate SQLite.
+                  <td colSpan={9} style={{ padding: "1rem", textAlign: "center", opacity: 0.7 }}>
+                    No rows in <code>lots</code>. Click <strong>Load Demo Lots</strong> or dispatch a lot.
                   </td>
                 </tr>
               ) : (
                 visibleLots.map((lot) => {
                   const vState = verifyMap[lot.lot_code];
                   const flagged = Boolean(lot.discrepancy_flagged);
+                  const dispatchKg = lot.dispatch_weight_kg ?? lot.weight_kg ?? "—";
                   return (
-                    <tr key={lot.lot_code} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
-                        {lot.lot_code}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-700">{lot.crop}</td>
-                      <td className="px-3 py-2.5 text-slate-700">{lot.grade}</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-800">
-                        {lot.dispatch_weight_kg ?? "—"}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-800">
+                    <tr key={lot.lot_code} style={{ borderBottom: "1px solid rgba(148,163,184,0.15)" }}>
+                      <td style={{ padding: "0.5rem", fontFamily: "monospace", fontWeight: 600 }}>{lot.lot_code}</td>
+                      <td style={{ padding: "0.5rem" }}>{lot.crop}</td>
+                      <td style={{ padding: "0.5rem" }}>{lot.grade}</td>
+                      <td style={{ padding: "0.5rem", fontFamily: "monospace" }}>{dispatchKg}</td>
+                      <td style={{ padding: "0.5rem", fontFamily: "monospace" }}>
                         {lot.arrival_weight_kg != null ? lot.arrival_weight_kg : "PENDING"}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono">
+                      <td style={{ padding: "0.5rem", fontFamily: "monospace" }}>
                         {lot.variance_pct != null ? `${Number(lot.variance_pct).toFixed(2)}%` : "—"}
                       </td>
-                      <td className="px-3 py-2.5 text-center">
-                        <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            flagged
-                              ? "bg-red-100 text-red-700"
-                              : "bg-emerald-100 text-emerald-700"
-                          }`}
-                        >
-                          {flagged ? "TRUE (FLAGGED)" : "FALSE"}
+                      <td style={{ padding: "0.5rem" }}>
+                        <span className={`hv-badge ${flagged ? "hv-badge-danger" : "hv-badge-ok"}`}>
+                          {flagged ? "TRUE" : "FALSE"}
                         </span>
                       </td>
-                      <td
-                        className="px-3 py-2.5 font-mono text-[11px] text-slate-600"
-                        title={lot.chain_head_hash || ""}
-                      >
+                      <td style={{ padding: "0.5rem", fontFamily: "monospace" }} title={lot.chain_head_hash || ""}>
                         {truncateHash(lot.chain_head_hash)}
                       </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex flex-col items-end gap-1">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleVerifyChain(lot.lot_code)}
-                              disabled={vState?.loading}
-                              className="rounded-md border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                            >
-                              {vState?.loading ? "Verifying…" : "Verify SHA-256 Chain"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadPdf(lot.lot_code)}
-                              className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
-                            >
-                              Download QR PDF Certificate
-                            </button>
-                          </div>
-                          {vState && !vState.loading && (
-                            <span
-                              className={`text-[11px] font-medium ${
-                                vState.valid ? "text-emerald-600" : "text-red-600"
-                              }`}
-                            >
-                              {vState.valid ? "✓ " : "✕ "}
-                              {vState.message}
-                            </span>
-                          )}
+                      <td style={{ padding: "0.5rem", textAlign: "right", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: "0.4rem", alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className="hv-btn hv-btn-primary"
+                            style={{ padding: "0.3rem 0.6rem", fontSize: "0.75rem" }}
+                            onClick={() => handleVerifyChain(lot.lot_code)}
+                            disabled={vState?.loading}
+                          >
+                            {vState?.loading ? "Verifying..." : "Verify SHA-256 Chain"}
+                          </button>
+                          <button
+                            type="button"
+                            className="hv-btn hv-btn-outline"
+                            style={{ padding: "0.3rem 0.6rem", fontSize: "0.75rem" }}
+                            onClick={() => handleDownloadPdf(lot.lot_code)}
+                          >
+                            Download QR PDF Certificate
+                          </button>
                         </div>
+                        {vState && !vState.loading && (
+                          <div style={{ fontSize: "0.72rem", marginTop: "0.2rem", fontWeight: 600 }}>
+                            {vState.valid ? `✓ ${vState.message}` : `✕ ${vState.message}`}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -244,53 +219,41 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
 
-      <section className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+      {/* Table 2: lot_events */}
+      <div style={{ marginTop: "1.25rem" }}>
+        <h3 style={{ fontSize: "0.85rem", fontWeight: 700, marginBottom: "0.5rem" }}>
           Table: <code>lot_events</code> ({visibleEvents.length} append-only rows)
-        </h4>
-
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 font-semibold text-slate-700">
-              <tr>
-                <th className="px-3 py-2">id</th>
-                <th className="px-3 py-2">lot_code</th>
-                <th className="px-3 py-2">event_type</th>
-                <th className="px-3 py-2">prev_hash</th>
-                <th className="px-3 py-2">event_hash</th>
+        </h3>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8rem", textAlign: "left" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid rgba(148,163,184,0.3)" }}>
+                <th style={{ padding: "0.5rem" }}>id</th>
+                <th style={{ padding: "0.5rem" }}>lot_code</th>
+                <th style={{ padding: "0.5rem" }}>event_type</th>
+                <th style={{ padding: "0.5rem" }}>prev_hash</th>
+                <th style={{ padding: "0.5rem" }}>event_hash</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
+            <tbody>
               {visibleEvents.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-3 py-5 text-center text-slate-400">
-                    No hash-chained events recorded yet.
+                  <td colSpan={5} style={{ padding: "1rem", textAlign: "center", opacity: 0.7 }}>
+                    No rows in <code>lot_events</code> yet.
                   </td>
                 </tr>
               ) : (
                 visibleEvents.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-2 font-mono text-slate-500">{ev.id}</td>
-                    <td className="px-3 py-2 font-mono font-medium text-slate-900">
-                      {ev.lot_code}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
-                        {ev.event_type}
-                      </span>
-                    </td>
-                    <td
-                      className="px-3 py-2 font-mono text-[11px] text-slate-500"
-                      title={ev.prev_hash || ""}
-                    >
+                  <tr key={ev.id} style={{ borderBottom: "1px solid rgba(148,163,184,0.15)" }}>
+                    <td style={{ padding: "0.5rem", fontFamily: "monospace" }}>{ev.id}</td>
+                    <td style={{ padding: "0.5rem", fontFamily: "monospace", fontWeight: 600 }}>{ev.lot_code}</td>
+                    <td style={{ padding: "0.5rem", fontFamily: "monospace" }}>{ev.event_type}</td>
+                    <td style={{ padding: "0.5rem", fontFamily: "monospace" }} title={ev.prev_hash || ""}>
                       {truncateHash(ev.prev_hash)}
                     </td>
-                    <td
-                      className="px-3 py-2 font-mono text-[11px] text-slate-800"
-                      title={ev.event_hash || ""}
-                    >
+                    <td style={{ padding: "0.5rem", fontFamily: "monospace" }} title={ev.event_hash || ""}>
                       {truncateHash(ev.event_hash)}
                     </td>
                   </tr>
@@ -299,7 +262,7 @@ export default function LocalDbInspector({ refreshKey = 0, selectedLotCode = "" 
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
     </div>
   );
 }
